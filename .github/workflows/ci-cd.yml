@@ -1,0 +1,148 @@
+name: CI/CD SanaRed MVP
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      accion:
+        description: "Qué hacer en AWS"
+        type: choice
+        options: [plan, apply]
+        default: plan
+      incluir_azure:
+        description: "Desplegar también Azure (requiere secretos de Azure)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  TF_IN_AUTOMATION: "true"
+  AWS_REGION: us-east-1
+
+jobs:
+  # 1. Siempre: valida código e IaC (sin tocar la nube)
+  validar:
+    name: Validar código e IaC
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Sintaxis de las Lambdas y de la Function
+        run: python -m py_compile src/aws/*/app.py src/azure/lis-mock/function_app.py
+
+      - name: La página web existe
+        run: test -f src/frontend/index.html
+
+      - uses: hashicorp/setup-terraform@v3
+
+      - name: Formato de Terraform
+        run: terraform fmt -check -recursive infra
+
+      - name: Validar Terraform (AWS, Azure)
+        run: |
+          for d in infra/aws infra/azure; do
+            terraform -chdir=$d init -backend=false -input=false
+            terraform -chdir=$d validate
+          done
+
+  # 2. Manual: plan o apply en AWS
+  aws:
+    name: AWS (${{ inputs.accion }})
+    needs: validar
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: dev
+    defaults:
+      run:
+        working-directory: infra/aws
+    outputs:
+      api_url: ${{ steps.salidas.outputs.api_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-east-1
+
+      - run: terraform init -input=false
+
+      - name: Plan
+        run: terraform plan -input=false -out=tfplan
+
+      - name: Apply
+        if: inputs.accion == 'apply'
+        run: terraform apply -input=false tfplan
+
+      - name: Guardar URL del API
+        id: salidas
+        if: inputs.accion == 'apply'
+        run: echo "api_url=$(terraform output -raw api_url)" >> "$GITHUB_OUTPUT"
+
+  # 3. Manual y opcional: despliega el LIS simulado en Azure
+  azure:
+    name: Azure (apply)
+    needs: aws
+    if: github.event_name == 'workflow_dispatch' && inputs.accion == 'apply' && inputs.incluir_azure
+    runs-on: ubuntu-latest
+    environment: dev
+    defaults:
+      run:
+        working-directory: infra/azure
+    env:
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+
+      - uses: aws-actions/configure-aws-credentials@v4 # para leer el estado en S3
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-east-1
+
+      - run: terraform init -input=false
+      - run: terraform plan -input=false -out=tfplan
+      - run: terraform apply -input=false tfplan
+
+  # 5. Después del apply: prueba de humo contra el API real
+  prueba-humo:
+    name: Prueba de humo
+    needs: aws
+    if: github.event_name == 'workflow_dispatch' && inputs.accion == 'apply'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enviar un HL7 de prueba y consultarlo
+        env:
+          API: ${{ needs.aws.outputs.api_url }}
+        run: |
+          ID="CI$(date +%s)"
+          HL7=$(printf 'MSH|^~\\&|LIS|SANARED-LAB|HIS|SANARED|%s||ORU^R01|%s|P|2.5\rPID|1||99999999^^^DNI||CI^PRUEBA\rOBX|1|NM|GLU^Glucosa||90|mg/dL|70-100|N|||F' "$(date -u +%Y%m%d%H%M%S)" "$ID")
+
+          code=$(curl -s -o resp.json -w '%{http_code}' -X POST "$API/hl7/resultados" \
+                 -H 'Content-Type: text/plain' --data-binary "$HL7")
+          cat resp.json; echo
+          test "$code" = "202" || { echo "Se esperaba 202 y llegó $code"; exit 1; }
+
+          sleep 10
+          curl -s "$API/pacientes/99999999/resultados" | tee consulta.json; echo
+          grep -q "$ID" consulta.json && echo "OK: el resultado recorrió todo el flujo"

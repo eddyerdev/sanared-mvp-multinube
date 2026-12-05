@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SanaRed · MVP Resultados de Laboratorio</title>
+  <script src="config.js"></script>
+  <style>
+    :root { --cy:#00C8E6; --dk:#1E1E24; --gr:#5A6470; --lg:#F2F4F6; --bd:#DDE2E7; --rd:#D64545; --gn:#3FA66B; --am:#E8A33D; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: Arial, Helvetica, sans-serif; background:var(--lg); color:var(--dk); }
+    header { background:var(--dk); color:#fff; padding:18px 32px; display:flex; justify-content:space-between; align-items:center; }
+    header h1 { margin:0; font-size:20px; } header span { color:var(--cy); }
+    header small { color:#B8C0C8; }
+    main { max-width:1200px; margin:24px auto; padding:0 24px; }
+    .flujo { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:20px; font-size:12px; }
+    .nodo { background:#fff; border:1px solid var(--bd); border-radius:6px; padding:6px 10px; }
+    .nodo.az { border-top:3px solid #2F7FD8; } .nodo.aws { border-top:3px solid #F29B30; }
+    .flecha { color:var(--gr); }
+    .grid { display:grid; grid-template-columns: 1fr 1fr; gap:20px; }
+    @media (max-width:900px){ .grid { grid-template-columns:1fr; } }
+    .card { background:#fff; border:1px solid var(--bd); border-radius:8px; padding:20px; }
+    .card h2 { margin:0 0 4px; font-size:17px; } .card p.sub { margin:0 0 16px; color:var(--gr); font-size:13px; }
+    .tag { display:inline-block; font-size:11px; font-weight:bold; padding:2px 8px; border-radius:4px; color:#fff; }
+    .tag.az { background:#2F7FD8; } .tag.aws { background:#F29B30; }
+    label { font-size:12px; color:var(--gr); display:block; margin-bottom:4px; }
+    select, input { width:100%; padding:8px; border:1px solid var(--bd); border-radius:6px; font-size:14px; margin-bottom:12px; }
+    .botones { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    button { border:0; border-radius:6px; padding:10px; font-size:13px; font-weight:bold; cursor:pointer; color:#fff; }
+    button:disabled { opacity:.5; cursor:wait; }
+    .b-normal { background:var(--gn); } .b-dup { background:#2F7FD8; } .b-inv { background:var(--am); } .b-falla { background:var(--rd); }
+    .b-consulta { background:var(--dk); width:100%; }
+    .salida { margin-top:16px; }
+    .envio { display:flex; gap:8px; align-items:center; margin:6px 0; font-size:13px; }
+    .code { font-weight:bold; padding:2px 8px; border-radius:4px; color:#fff; font-size:12px; }
+    .c2 { background:var(--gn); } .c200 { background:#2F7FD8; } .c4 { background:var(--am); } .c5 { background:var(--rd); }
+    pre { background:var(--dk); color:#D8F7FC; padding:12px; border-radius:6px; font-size:11px; overflow-x:auto; white-space:pre; }
+    .nota { font-size:12px; color:var(--gr); background:var(--lg); padding:8px 10px; border-radius:6px; margin-top:8px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:12px; }
+    th { text-align:left; background:var(--dk); color:#fff; padding:8px; font-size:12px; }
+    td { padding:8px; border-bottom:1px solid var(--bd); }
+    .H { color:var(--rd); font-weight:bold; } .N { color:var(--gn); font-weight:bold; }
+    .vacio { color:var(--gr); font-size:13px; padding:12px 0; }
+    footer { text-align:center; color:var(--gr); font-size:12px; padding:24px; }
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Clínica SanaRed · <span>MVP del resultado de laboratorio</span></h1>
+    <small>Grupo 4 · Arquitectura de Soluciones Multinube · Alternativa B (núcleo en AWS)</small>
+  </div>
+  <small id="entorno">datos sintéticos</small>
+</header>
+
+<main>
+  <div class="flujo">
+    <div class="nodo az">LIS simulado<br><b>Azure Function</b></div><span class="flecha">→</span>
+    <div class="nodo aws">API Gateway<br><b>límites de uso</b></div><span class="flecha">→</span>
+    <div class="nodo aws">hl7-hub<br><b>valida + idempotencia</b></div><span class="flecha">→</span>
+    <div class="nodo aws">SQS FIFO<br><b>reintentos + DLQ</b></div><span class="flecha">→</span>
+    <div class="nodo aws">empi<br><b>paciente maestro</b></div><span class="flecha">→</span>
+    <div class="nodo aws">EventBridge<br><b>ResultadoDisponible</b></div><span class="flecha">→</span>
+    <div class="nodo aws">portal-bff<br><b>vista CQRS</b></div>
+  </div>
+
+  <div class="grid">
+    <!-- Panel LIS -->
+    <section class="card">
+      <span class="tag az">AZURE</span>
+      <h2>1. Laboratorio (LIS simulado)</h2>
+      <p class="sub">Genera un HL7 v2 ORU^R01 y lo envía al hl7-hub en AWS.</p>
+
+      <label>Paciente</label>
+      <select id="dni-lis">
+        <option value="45678912">Rosa Quispe · 45678912</option>
+        <option value="70123456">Miguel Torres · 70123456</option>
+        <option value="41239876">Ana Flores · 41239876</option>
+      </select>
+
+      <div class="botones">
+        <button class="b-normal" data-e="normal">✔ Resultado normal</button>
+        <button class="b-dup" data-e="duplicado">⧉ Enviar duplicado</button>
+        <button class="b-inv" data-e="invalido">⚠ HL7 inválido</button>
+        <button class="b-falla" data-e="falla">✖ Falla en proceso</button>
+      </div>
+
+      <div class="salida" id="salida-lis"></div>
+    </section>
+
+    <!-- Panel Portal -->
+    <section class="card">
+      <span class="tag aws">AWS</span>
+      <h2>2. Portal del paciente</h2>
+      <p class="sub">Consulta la vista de lectura (CQRS): GET /pacientes/{dni}/resultados</p>
+
+      <label>DNI del paciente</label>
+      <input id="dni-portal" value="45678912">
+      <button class="b-consulta" id="consultar">Consultar resultados</button>
+
+      <div class="salida" id="salida-portal"><div class="vacio">Aún no hay consulta.</div></div>
+    </section>
+  </div>
+</main>
+
+<footer>MVP académico · datos sintéticos · AWS (us-east-1) + Azure (eastus2) · desplegado con Terraform</footer>
+
+<script>
+  const CFG = window.SANARED_CONFIG || {};
+  const API = (CFG.apiUrl || "").replace(/\/$/, "");
+  const LIS = CFG.lisUrl || "";
+
+  const explicacion = {
+    normal:    "El resultado pasa por todo el flujo. En unos segundos aparece en el portal.",
+    duplicado: "El mismo mensaje se envía dos veces: el segundo se detecta como duplicado (idempotencia).",
+    invalido:  "hl7-hub rechaza el mensaje (400): no entra a la cola.",
+    falla:     "Se acepta (202), pero empi falla 3 veces y SQS lo mueve a la DLQ en 3 o 4 minutos. La alarma pasa a ALARM.",
+  };
+
+  function claseCodigo(c) { return c === 202 ? "c2" : c === 200 ? "c200" : c >= 500 ? "c5" : "c4"; }
+  function textoCodigo(r) { return r.respuesta?.estado ? `${r.status} · ${r.respuesta.estado}` : r.status; }
+  function fecha(f) { return f && f.length >= 12 ? `${f.slice(6,8)}/${f.slice(4,6)}/${f.slice(0,4)} ${f.slice(8,10)}:${f.slice(10,12)}` : f; }
+
+  async function enviarLIS(escenario, boton) {
+    const dni = document.getElementById("dni-lis").value;
+    const salida = document.getElementById("salida-lis");
+    document.querySelectorAll(".botones button").forEach(b => b.disabled = true);
+    salida.innerHTML = `<div class="vacio">Enviando desde Azure…</div>`;
+    try {
+      const r = await fetch(`${LIS}?dni=${dni}&escenario=${escenario}`);
+      const d = await r.json();
+      salida.innerHTML =
+        d.envios.map((e, i) => `<div class="envio">Envío ${i + 1} → AWS <span class="code ${claseCodigo(e.status)}">${textoCodigo(e)}</span></div>`).join("") +
+        `<div class="nota">${explicacion[escenario]}</div>` +
+        `<label style="margin-top:12px">Mensaje HL7 enviado (${d.mensaje_id})</label><pre>${d.hl7.join("\n")}</pre>`;
+      if (escenario === "normal") {
+        document.getElementById("dni-portal").value = dni;
+        setTimeout(consultar, 5000);
+      }
+    } catch (err) {
+      salida.innerHTML = `<div class="nota">Error al llamar al LIS: ${err}. Revisa la URL en config.js.</div>`;
+    }
+    document.querySelectorAll(".botones button").forEach(b => b.disabled = false);
+  }
+
+  async function consultar() {
+    const dni = document.getElementById("dni-portal").value.trim();
+    const salida = document.getElementById("salida-portal");
+    salida.innerHTML = `<div class="vacio">Consultando…</div>`;
+    try {
+      const r = await fetch(`${API}/pacientes/${dni}/resultados`);
+      const d = await r.json();
+      if (!d.total) { salida.innerHTML = `<div class="vacio">Sin resultados para el DNI ${dni}.</div>`; return; }
+      salida.innerHTML =
+        `<div class="nota"><b>${d.resultados[0].nombre || ""}</b> · ${d.resultados[0].paciente_id} · ${d.total} examen(es)</div>` +
+        `<table><tr><th>Fecha</th><th>Examen</th><th>Valor</th><th>Rango</th><th>Estado</th></tr>` +
+        d.resultados.map(x => `<tr><td>${fecha(x.fecha_examen.split("#")[0])}</td><td>${x.examen}</td>` +
+          `<td>${x.valor} ${x.unidad}</td><td>${x.rango}</td><td class="${x.bandera}">${x.bandera === "H" ? "Alto" : "Normal"}</td></tr>`).join("") +
+        `</table>`;
+    } catch (err) {
+      salida.innerHTML = `<div class="nota">Error al consultar: ${err}. Revisa la URL en config.js.</div>`;
+    }
+  }
+
+  document.querySelectorAll(".botones button").forEach(b => b.addEventListener("click", () => enviarLIS(b.dataset.e, b)));
+  document.getElementById("consultar").addEventListener("click", consultar);
+</script>
+</body>
+</html>
